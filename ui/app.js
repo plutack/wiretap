@@ -417,14 +417,21 @@ function App() {
         onLoadBody=${(limit) =>
           api.getWebhookBody(selection.data.project, selection.data.seq, limit)}
         onCompose=${async () => {
-          const full = await api.getWebhookBody(selection.data.project, selection.data.seq, 0);
-          openComposer({
-            method: selection.data.method || "POST",
-            url: (status && status.forward_url) || "",
-            headers: selection.data.headers || {},
-            body: decodeBase64Text(full.body_base64),
-            apply_transforms: true,
-          });
+          const webhook = selection.data;
+          try {
+            const full = await api.getWebhookBody(webhook.project, webhook.seq, 0);
+            if (full.truncated) throw new Error("the complete webhook body is unavailable");
+            openComposer({
+              method: webhook.method || "POST",
+              url: (status && status.forward_url) || "",
+              headers: webhook.headers || {},
+              body: decodeBase64Text(full.body_base64),
+              body_base64: full.body_base64 || "",
+              apply_transforms: false,
+            });
+          } catch (e) {
+            showToast("Could not open webhook in composer: " + e, 5000);
+          }
         }}
         onExport=${(target, client) =>
           api.exportWebhook(selection.data.project, selection.data.seq, target, client)}
@@ -436,14 +443,22 @@ function App() {
         onExport=${(target, client) => api.exportCapture(selection.data.id, target, client)}
         onLoadBody=${(part, limit) => api.getCaptureBody(selection.data.id, part, limit)}
         onCompose=${async () => {
-          const body = await api.getCaptureBody(selection.data.id, "request", 0);
-          openComposer({
-            method: selection.data.method || "GET",
-            url: selection.data.url || "",
-            headers: selection.data.req_headers || {},
-            body: decodeBase64Text(body.body_base64),
-            apply_transforms: true,
-          });
+          const capture = selection.data;
+          try {
+            const body = await api.getCaptureBody(capture.id, "request", 0);
+            if (body.truncated) throw new Error("the complete captured body is unavailable");
+            openComposer({
+              method: capture.method || "GET",
+              url: capture.url || "",
+              headers: capture.req_headers || {},
+              body: decodeBase64Text(body.body_base64),
+              body_base64: body.body_base64 || "",
+              // A capture is already what Wiretap sent. Preserve it by default.
+              apply_transforms: false,
+            });
+          } catch (e) {
+            showToast("Could not open capture in composer: " + e, 5000);
+          }
         }}
         onClose=${closeDetail}
       />`;

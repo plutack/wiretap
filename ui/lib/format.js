@@ -82,6 +82,30 @@ export function prettyBody(body, contentType) {
   }
 }
 
+export const FORM_URLENCODED = "application/x-www-form-urlencoded";
+
+// Keep field order and duplicates. Quote the decoded strings so embedded
+// line breaks, delimiters, and empty names or values are unambiguous.
+// A partial or malformed body is better shown as the original encoded text.
+export function formatFormBody(body, truncated = false) {
+  if (truncated) return null;
+  const decode = (part) => JSON.stringify(decodeURIComponent(part.replace(/\+/g, " ")));
+  const lines = [];
+  try {
+    for (const field of body.split("&")) {
+      if (!field) continue;
+      const equals = field.indexOf("=");
+      const name = equals === -1 ? field : field.slice(0, equals);
+      const value = equals === -1 ? "" : field.slice(equals + 1);
+      lines.push(`${decode(name)}: ${decode(value)}`);
+    }
+  } catch (err) {
+    if (!(err instanceof URIError)) throw err;
+    return null;
+  }
+  return lines.length ? lines.join("\n") : null;
+}
+
 /**
  * Escape HTML-special characters so a string is safe to inject as innerHTML.
  * @param {string} s

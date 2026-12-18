@@ -443,6 +443,16 @@ export function ReplayWebhook(project, seq, targetURL) {
 }
 
 /**
+ * SaveBodyFile decodes exact bytes and hands them to the desktop save dialog.
+ * The caller cannot supply a filesystem path; the dialog owns that choice.
+ * @param {string} bodyBase64
+ * @returns {$CancellablePromise<void>}
+ */
+export function SaveBodyFile(bodyBase64) {
+    return $Call.ByName("github.com/plutack/wiretap/internal/gui.Bindings.SaveBodyFile", bodyBase64);
+}
+
+/**
  * SaveScript creates (ID == 0) or updates a script and returns its id. The
  * frontend calls this from the editor's Save button.
  * @param {$models.ScriptInput} $in

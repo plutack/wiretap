@@ -3,7 +3,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { collapseRuns } from "./format.js";
+import { collapseRuns, formatFormBody } from "./format.js";
+
+test("formatFormBody decodes fields without losing their order or duplicates", () => {
+  assert.equal(
+    formatFormBody("tag=a+b&tag=%2B%26%3D&%E2%98%83=%E2%9C%93&empty=&bare&=left=right"),
+    '"tag": "a b"\n"tag": "+&="\n"☃": "✓"\n"empty": ""\n"bare": ""\n"": "left=right"',
+  );
+  assert.equal(formatFormBody("x=a%0Ab"), '"x": "a\\nb"');
+});
+
+test("formatFormBody falls back for incomplete or malformed input", () => {
+  assert.equal(formatFormBody("name=valid", true), null);
+  assert.equal(formatFormBody("name=%2"), null);
+  assert.equal(formatFormBody("name=%FF"), null);
+  assert.equal(formatFormBody("&&"), null);
+});
 
 // Rebuilding the original from the segments proves the transform never drops or
 // duplicates characters; every case below asserts it.

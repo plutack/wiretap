@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,14 +21,15 @@ import (
 
 // newBindings builds an App over a temp-dir config manager, opens its store,
 // and returns the GUI binding layer + the underlying App (for direct seeding).
-func newBindings(t *testing.T) (*Bindings, *app.App) {
+func newBindings(t *testing.T, opts ...app.Option) (*Bindings, *app.App) {
 	t.Helper()
 	base := t.TempDir()
 	mgr := config.NewManager(config.WithBaseDir(base))
-	a := app.New(mgr, app.WithTunnelFactory(func(app.TunnelConfig, *store.PCStore) app.TunnelRunner {
+	opts = append(opts, app.WithTunnelFactory(func(app.TunnelConfig, *store.PCStore) app.TunnelRunner {
 		t.Fatalf("tunnel factory should not be called (no creds in tests)")
 		return nil
 	}))
+	a := app.New(mgr, opts...)
 	if err := a.Open(context.Background()); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -401,6 +403,119 @@ func TestBindings_GetCaptureBoundsPreviewAndLoadsFullBodyOnDemand(t *testing.T) 
 	fullBytes, _ := base64.StdEncoding.DecodeString(full.BodyBase64)
 	if !bytes.Equal(fullBytes, body) || full.Truncated || full.BodyLen != len(body) {
 		t.Fatalf("full body mismatch: len=%d truncated=%v total=%d", len(fullBytes), full.Truncated, full.BodyLen)
+	}
+}
+
+func TestBindings_ReplayCapturedFormFromComposer(t *testing.T) {
+	t.Parallel()
+	b, a := newBindings(t)
+	const contentType = "application/x-www-form-urlencoded; charset=UTF-8"
+	body := "tag=one+two&empty=&tag=%2b%26%3D&utf8=%E2%9C%93&padding=" + strings.Repeat("a", bodyPreviewLimit)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != contentType {
+			t.Errorf("upstream method = %s, Content-Type = %q", r.Method, r.Header.Get("Content-Type"))
+		}
+		got, err := io.ReadAll(r.Body)
+		if err != nil || string(got) != body {
+			t.Errorf("upstream form differs: got %d bytes, want %d, err %v", len(got), len(body), err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+	id, err := a.InsertTrafficCapture(context.Background(), store.TrafficCaptureRow{
+		Method: http.MethodPost, URL: upstream.URL, Status: 204,
+		ReqHeadersJSON: `{"Content-Type":["` + contentType + `"]}`, ReqBody: []byte(body),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := b.GetCapture(id)
+	if err != nil || !capture.ReqBodyTruncated {
+		t.Fatalf("expected a bounded request preview: truncated=%v, err=%v", capture.ReqBodyTruncated, err)
+	}
+	full, err := b.GetCaptureBody(id, "request", 0)
+	if err != nil || full.Truncated {
+		t.Fatalf("expected the full request: truncated=%v, err=%v", full.Truncated, err)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(full.BodyBase64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := b.SendComposedRequest(ComposeRequestInput{
+		Method: capture.Method, URL: capture.URL, Headers: capture.ReqHeaders, Body: string(decoded),
+	})
+	if err != nil || response.Status != http.StatusNoContent {
+		t.Fatalf("replay: status=%d, err=%v", response.Status, err)
+	}
+}
+
+func TestBindings_SaveBodyFilePreservesBytes(t *testing.T) {
+	t.Parallel()
+	body := []byte{0, 0xff, 0x80, '\r', '\n'}
+	calls := 0
+	b, _ := newBindings(t)
+	WithBodyFileSaver(func(name string, got []byte) error {
+		calls++
+		if name != "wiretap-body.bin" || !bytes.Equal(got, body) {
+			t.Errorf("save received filename=%q bytes=%v", name, got)
+		}
+		return nil
+	})(b)
+	if err := b.SaveBodyFile("invalid!"); err == nil || calls != 0 {
+		t.Fatalf("invalid encoding: err=%v, save calls=%d", err, calls)
+	}
+	if err := b.SaveBodyFile(base64.StdEncoding.EncodeToString(body)); err != nil || calls != 1 {
+		t.Fatalf("save: err=%v, save calls=%d", err, calls)
+	}
+}
+
+func TestBindings_ReplayCapturedMultipartBytes(t *testing.T) {
+	t.Parallel()
+	b, a := newBindings(t, app.WithScriptEngine(scripting.New(), nil))
+	const contentType = "multipart/form-data; boundary=wiretap-test"
+	body := "--wiretap-test\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\nfirst\r\n" +
+		"--wiretap-test\r\nContent-Disposition: form-data; name=\"upload\"; filename=\"test.bin\"\r\n\r\n\x00\xff\x80\r\n" +
+		"--wiretap-test\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\nsecond\r\n--wiretap-test--\r\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, err := io.ReadAll(r.Body)
+		if err != nil || string(got) != body || r.Header.Get("Content-Type") != contentType {
+			t.Errorf("multipart changed: body=%q, Content-Type=%q, err=%v", got, r.Header.Get("Content-Type"), err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+	id, err := a.InsertTrafficCapture(context.Background(), store.TrafficCaptureRow{
+		Method: http.MethodPost, URL: upstream.URL, Status: 204,
+		ReqHeadersJSON: `{"Content-Type":["` + contentType + `"]}`, ReqBody: []byte(body),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := b.GetCapture(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := b.GetCaptureBody(id, "request", 0)
+	if err != nil || full.Truncated {
+		t.Fatalf("load full body: %+v, %v", full, err)
+	}
+	in := ComposeRequestInput{
+		Method: capture.Method, URL: capture.URL, Headers: capture.ReqHeaders,
+		Body: "lossy text preview", BodyBase64: full.BodyBase64,
+	}
+	response, err := b.SendComposedRequest(in)
+	if err != nil || response.Status != http.StatusNoContent {
+		t.Fatalf("replay: status=%d, err=%v", response.Status, err)
+	}
+	if _, err := b.SaveScript(ScriptInput{
+		Name: "replay fixture", Trigger: string(scripting.OnReplay), Enabled: true,
+		Body: `request.body += "changed";`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	in.ApplyTransforms = true
+	if _, err := b.SendComposedRequest(in); err == nil || !strings.Contains(err.Error(), "require a UTF-8 text body") {
+		t.Fatalf("expected a clear error for a binary body with enabled transforms, got %v", err)
 	}
 }
 

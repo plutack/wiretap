@@ -558,6 +558,14 @@ export class ComposeRequestInput {
              */
             this["body"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * original or file-backed bytes
+             * @member
+             * @type {string | undefined}
+             */
+            this["body_base64"] = undefined;
+        }
         if (!("apply_transforms" in $$source)) {
             /**
              * @member

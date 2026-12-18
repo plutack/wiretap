@@ -112,6 +112,7 @@ export function WebhookDetail({
           ? html`<${ExportSnippet}
             exportKey=${`webhook-${webhook.project}-${webhook.seq}`}
             convert=${onExport}
+            loadBody=${onLoadBody}
             large=${Boolean(webhook.body_truncated)}
           />`
           : null

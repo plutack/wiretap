@@ -158,6 +158,61 @@ func TestProxy_InterceptsHTTPS(t *testing.T) {
 	}
 }
 
+func TestProxy_PreservesFormURLEncodedRequests(t *testing.T) {
+	const contentType = "application/x-www-form-urlencoded; charset=UTF-8"
+	const encoded = "tag=one+two&tag=%2B%26%3D&empty=&utf8=%E2%9C%93"
+
+	for _, tlsUpstream := range []bool{false, true} {
+		name := "http"
+		if tlsUpstream {
+			name = "https"
+		}
+		t.Run(name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Content-Type"); got != contentType {
+					t.Errorf("upstream Content-Type = %q, want %q", got, contentType)
+				}
+				_, _ = io.Copy(w, r.Body)
+			})
+			var upstream *httptest.Server
+			var roots *x509.CertPool
+			if tlsUpstream {
+				upstream, roots = startTLSUpstream(t, handler)
+			} else {
+				upstream = httptest.NewServer(handler)
+				t.Cleanup(upstream.Close)
+			}
+			rec := &captureCollector{}
+			p, interceptRoots := startProxyInTestForUpstream(t, rec, roots)
+			transport := &http.Transport{
+				Proxy:           http.ProxyURL(&url.URL{Scheme: "http", Host: p.Addr()}),
+				TLSClientConfig: &tls.Config{RootCAs: interceptRoots},
+			}
+			t.Cleanup(transport.CloseIdleConnections)
+			client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+			resp, err := client.Post(upstream.URL, contentType, strings.NewReader(encoded))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != http.StatusOK || string(body) != encoded {
+				t.Fatalf("upstream echo: status %d, body %q, error %v", resp.StatusCode, body, err)
+			}
+			caps := rec.List()
+			if len(caps) != 1 {
+				t.Fatalf("captures = %d, want 1", len(caps))
+			}
+			if got := string(caps[0].ReqBody); got != encoded {
+				t.Errorf("captured body = %q, want %q", got, encoded)
+			}
+			if got := caps[0].ReqHeaders.Get("Content-Type"); got != contentType {
+				t.Errorf("captured Content-Type = %q, want %q", got, contentType)
+			}
+		})
+	}
+}
+
 // startProxyInTestForUpstream is startProxyInTest that also points the proxy at
 // the upstream-root pool so its dialer trusts the httptest upstream cert.
 func startProxyInTestForUpstream(t *testing.T, rec Recorder, upRoots *x509.CertPool) (*Proxy, *x509.CertPool) {

@@ -4,8 +4,17 @@
 // out a multi-hundred-KB token inline is what used to freeze the inspector.
 import { html } from "../vendor/preact/index.js";
 import { useEffect, useMemo, useRef, useState } from "../vendor/preact/index.js";
-import { prettyBody, highlightJSON, collapseRuns, fmtBytes } from "../lib/format.js";
+import {
+  prettyBody,
+  highlightJSON,
+  collapseRuns,
+  fmtBytes,
+  formatFormBody,
+  FORM_URLENCODED,
+} from "../lib/format.js";
 import { copyText } from "../lib/clipboard.js";
+import { api } from "../lib/api.js";
+import { encodeBodyBase64, FORM_LIMIT, MULTIPART, readFormFields } from "../lib/forms.js";
 import { requestSyntaxHighlight, supportsSyntaxHighlights } from "../lib/syntax.js";
 import { Dropdown } from "./dropdown.js";
 
@@ -26,6 +35,8 @@ function mediaType(contentType) {
 function autoMode(type) {
   if (/^image\/(png|jpe?g|gif|webp|svg\+xml)$/.test(type)) return "image";
   if (/json|javascript|xml|html|css|yaml|toml|graphql/.test(type)) return "pretty";
+  if (type === FORM_URLENCODED) return "form";
+  if (type === MULTIPART) return "multipart";
   if (type.startsWith("text/") || !type) return "text";
   return "hex";
 }
@@ -99,23 +110,48 @@ export function BodyViewer({
   const text = useMemo(() => bytesToText(bytes), [bytes]);
   const selectedMode = mode === "auto" ? autoMode(type) : mode;
   const canHighlight = bytes.length <= HIGHLIGHT_LIMIT && !previewTruncated;
+  const [multipart, setMultipart] = useState(null);
+  useEffect(() => {
+    if (selectedMode !== "multipart" || previewTruncated || bytes.length > FORM_LIMIT) return;
+    let current = true;
+    readFormFields(bytes, contentType).then(
+      (fields) => {
+        if (current) setMultipart({ bytes, contentType, fields });
+      },
+      () => {
+        if (current) setMultipart({ bytes, contentType, failed: true });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [selectedMode, previewTruncated, bytes, contentType]);
+  const formPreview =
+    multipart?.bytes === bytes && multipart.contentType === contentType ? multipart : null;
 
   // Pretty-printing stays available past the highlight cap: the indented shape
   // is what makes a collapsed blob readable in context. Only the *highlighting*
   // is size-limited.
   const pretty = useMemo(() => prettyBody(text, contentType), [text, contentType]);
-  const effectiveMode =
-    selectedMode === "pretty" && !pretty.isJSON
-      ? "text"
-      : selectedMode === "image" && !/^image\//.test(type)
-        ? "text"
-        : selectedMode;
+  const form = useMemo(
+    () => (selectedMode === "form" ? formatFormBody(text, previewTruncated) : null),
+    [selectedMode, text, previewTruncated],
+  );
+  let effectiveMode = selectedMode;
+  if (
+    (selectedMode === "pretty" && !pretty.isJSON) ||
+    (selectedMode === "form" && form === null) ||
+    (selectedMode === "image" && !/^image\//.test(type))
+  ) {
+    effectiveMode = "text";
+  }
   const showingPretty = effectiveMode === "pretty";
 
-  const bodyText = useMemo(
-    () => (effectiveMode === "hex" ? hexDump(bytes) : showingPretty ? pretty.text : text),
-    [effectiveMode, bytes, showingPretty, pretty.text, text],
-  );
+  const bodyText = useMemo(() => {
+    if (effectiveMode === "hex") return hexDump(bytes);
+    if (effectiveMode === "form") return form;
+    return showingPretty ? pretty.text : text;
+  }, [effectiveMode, bytes, form, showingPretty, pretty.text, text]);
 
   const segments = useMemo(() => collapseRuns(bodyText, { minRun: BLOB_MIN }), [bodyText]);
   const blobCount = segments.reduce((n, s) => n + (s.blob ? 1 : 0), 0);
@@ -196,10 +232,16 @@ export function BodyViewer({
   };
   const copy = async () => {
     try {
-      let value = bodyText;
+      // Copy the replayable form payload, not the decoded inspection view.
+      let value = type === FORM_URLENCODED ? text : bodyText;
       if (previewTruncated && loadBody) {
         const result = await fetchBody(0, "copy");
-        if (!result) return;
+        if (!result || result.truncated) {
+          // Don't report success when the clipboard would contain a partial body.
+          setLoadState("idle");
+          setCopyState("failed");
+          return;
+        }
         value = bytesToText(decodeBase64(result.body_base64));
       }
       await copyText(value);
@@ -210,7 +252,24 @@ export function BodyViewer({
   };
   const download = async () => {
     const result = previewTruncated && loadBody ? await fetchBody(0, "save") : null;
-    if (previewTruncated && loadBody && !result) return;
+    if (previewTruncated && loadBody && (!result || result.truncated)) {
+      setLoadState("idle");
+      setCopyState("save-failed");
+      return;
+    }
+    if (type === MULTIPART) {
+      if (previewTruncated && !loadBody) return;
+      setLoadState("save");
+      try {
+        await api.saveBodyFile(result?.body_base64 || previewBase64 || encodeBodyBase64(bytes));
+        setCopyState("idle");
+        setLoadState("idle");
+      } catch {
+        setLoadState("idle");
+        setCopyState("save-failed");
+      }
+      return;
+    }
     const downloadBytes = result ? decodeBase64(result.body_base64) : bytes;
     const url = URL.createObjectURL(
       new Blob([downloadBytes], { type: type || "application/octet-stream" }),
@@ -261,6 +320,8 @@ export function BodyViewer({
         options=${[
           { value: "auto", label: modeLabel },
           { value: "pretty", label: "Pretty" },
+          ...(type === FORM_URLENCODED ? [{ value: "form", label: "Form fields" }] : []),
+          ...(type === MULTIPART ? [{ value: "multipart", label: "Form fields and files" }] : []),
           { value: "text", label: "Text" },
           { value: "image", label: "Image" },
           { value: "raw", label: "Raw" },
@@ -271,12 +332,12 @@ export function BodyViewer({
         class="body-viewer-mode"
       />
       <button class="body-action" disabled=${loadState !== "idle"} onClick=${download}>
-        ${loadState === "save" ? "Loading…" : "Save"}
+        ${loadState === "save" ? "Loading…" : copyState === "save-failed" ? "Retry saving body" : type === MULTIPART ? "Save original body" : "Save"}
       </button>
       ${
-        effectiveMode !== "image"
+        effectiveMode !== "image" && type !== MULTIPART
           ? html`<button class="body-action" disabled=${loadState !== "idle"} onClick=${copy}>
-        ${loadState === "copy" ? "Loading…" : copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : previewTruncated && loadBody ? "Copy all" : previewTruncated ? "Copy preview" : "Copy"}
+        ${loadState === "copy" ? "Loading…" : copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : previewTruncated && loadBody ? "Copy all" : previewTruncated ? "Copy preview" : type === FORM_URLENCODED ? "Copy encoded" : "Copy"}
       </button>`
           : null
       }
@@ -306,15 +367,33 @@ export function BodyViewer({
             : null
     }
     ${
-      effectiveMode === "image" && previewTruncated
-        ? html`<p class="body-empty">The image exceeds the automatic preview limit. Save it to inspect the complete file.</p>`
-        : effectiveMode === "image" && imageURL
-          ? html`<div class="body-image-wrap"><img class="body-image" src=${imageURL} alt="Captured ${type} body" /></div>`
-          : useMicrolighter
-            ? html`<pre class="${maxHeightClass} body-code"><code class="language-${language}" data-language=${language}>${pretty.text}</code></pre>`
-            : highlightHTML
-              ? html`<pre class="${maxHeightClass} body-code" dangerouslySetInnerHTML=${{ __html: highlightHTML }}></pre>`
-              : html`<pre class="${maxHeightClass} body-code">${segments.map(renderSegment)}</pre>`
+      effectiveMode === "multipart"
+        ? previewTruncated
+          ? html`<p class="body-empty">Load the complete body to inspect its fields, or save the original bytes.</p>`
+          : bytes.length > FORM_LIMIT
+            ? html`<p class="body-empty">This form is too large to inspect here. Save the original body to inspect it separately.</p>`
+            : formPreview?.failed
+              ? html`<p class="body-empty">Could not parse multipart fields. The original body can still be saved.</p>`
+              : formPreview
+                ? html`<pre class="${maxHeightClass} body-code">${formPreview.fields
+                    .slice(0, 250)
+                    .map(({ name, value }) => {
+                      const detail =
+                        typeof value === "string"
+                          ? JSON.stringify(value.length > 2048 ? value.slice(0, 2048) + "…" : value)
+                          : `${JSON.stringify(value.name)} · ${value.type || "unknown type"} · ${fmtBytes(value.size)}`;
+                      return `${JSON.stringify(name)}: ${detail}\n`;
+                    })}${formPreview.fields.length > 250 ? "… additional fields not shown" : ""}</pre>`
+                : html`<p class="body-empty" role="status">Reading form fields…</p>`
+        : effectiveMode === "image" && previewTruncated
+          ? html`<p class="body-empty">The image exceeds the automatic preview limit. Save it to inspect the complete file.</p>`
+          : effectiveMode === "image" && imageURL
+            ? html`<div class="body-image-wrap"><img class="body-image" src=${imageURL} alt="Captured ${type} body" /></div>`
+            : useMicrolighter
+              ? html`<pre class="${maxHeightClass} body-code"><code class="language-${language}" data-language=${language}>${pretty.text}</code></pre>`
+              : highlightHTML
+                ? html`<pre class="${maxHeightClass} body-code" dangerouslySetInnerHTML=${{ __html: highlightHTML }}></pre>`
+                : html`<pre class="${maxHeightClass} body-code">${segments.map(renderSegment)}</pre>`
     }
   </div>`;
 }
