@@ -3,7 +3,17 @@ import { useEffect, useRef, useState } from "../vendor/preact/index.js";
 import { Button, Input, Select } from "./ui.js";
 import { CodeBlock } from "./code-block.js";
 import { HeaderTable, StatusBadge } from "./badges.js";
-import { fmtBytes } from "../lib/format.js";
+import { fmtBytes, FORM_URLENCODED } from "../lib/format.js";
+import { FormFields } from "./form-fields.js";
+import {
+  contentTypeHeader,
+  decodeBodyBase64,
+  encodeFormFields,
+  mediaType,
+  MULTIPART,
+  readFormFields,
+  withContentType,
+} from "../lib/forms.js";
 import { pasteText } from "../lib/clipboard.js";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((value) => ({
@@ -72,6 +82,8 @@ export function RequestComposer({
   const [source, setSource] = useState("");
   const [preparing, setPreparing] = useState(false);
   const [requestTab, setRequestTab] = useState("body");
+  const [form, setForm] = useState(null);
+  const [formBusy, setFormBusy] = useState(false);
   const [responseTab, setResponseTab] = useState("body");
   const fileRef = useRef(null);
   const sourceFileRef = useRef(null);
@@ -82,6 +94,8 @@ export function RequestComposer({
     setHeadersText(JSON.stringify(next.headers || {}, null, 2));
     setResponse(null);
     setError("");
+    setForm(null);
+    setRequestTab("body");
     if (initialRequest) setMode("manual");
   }, [initialRequest]);
 
@@ -93,6 +107,8 @@ export function RequestComposer({
     try {
       const next = importJSON(text);
       setRequest(next);
+      setForm(null);
+      setRequestTab("body");
       setHeadersText(JSON.stringify(next.headers, null, 2));
       setResponse(null);
       setError("");
@@ -140,6 +156,8 @@ export function RequestComposer({
     try {
       const next = await onApplyRecipe({ recipe_id: recipeID, source, base_url: baseURL });
       setRequest(next);
+      setForm(null);
+      setRequestTab("body");
       setHeadersText(JSON.stringify(next.headers || {}, null, 2));
       setResponse(null);
       setMode("manual");
@@ -148,6 +166,54 @@ export function RequestComposer({
       setError(String(e));
     } finally {
       setPreparing(false);
+    }
+  };
+
+  const openForm = async (type) => {
+    setFormBusy(true);
+    setError("");
+    try {
+      const headers = normalizeHeaders(JSON.parse(headersText || "{}"));
+      const ct = contentTypeHeader(headers);
+      const matches = type === mediaType(ct);
+      const bytes =
+        matches && request.body_base64
+          ? decodeBodyBase64(request.body_base64)
+          : new TextEncoder().encode(matches ? request.body : "");
+      const fields = matches ? await readFormFields(bytes, ct) : [];
+      setForm({ fields, type, dirty: !matches });
+    } catch (e) {
+      setError(`Cannot edit this form: ${e.message}. The original body is unchanged.`);
+    } finally {
+      setFormBusy(false);
+    }
+  };
+
+  const applyForm = async () => {
+    setFormBusy(true);
+    setError("");
+    try {
+      const { contentType, ...body } = await encodeFormFields(form.fields, form.type);
+      const headers = withContentType(
+        normalizeHeaders(JSON.parse(headersText || "{}")),
+        contentType,
+      );
+      // Encoding replaces the original entity, so transport framing and
+      // content coding from the capture no longer describe this body.
+      for (const key of Object.keys(headers)) {
+        if (
+          ["content-length", "transfer-encoding", "content-encoding"].includes(key.toLowerCase())
+        ) {
+          delete headers[key];
+        }
+      }
+      setHeadersText(JSON.stringify(headers, null, 2));
+      setRequest((current) => ({ ...current, ...body, headers }));
+      setForm(null);
+    } catch (e) {
+      setError(`Could not encode the form: ${e.message}`);
+    } finally {
+      setFormBusy(false);
     }
   };
 
@@ -173,6 +239,14 @@ export function RequestComposer({
   const recipeOptions = recipes.map((recipe) => ({ value: recipe.id, label: recipe.name }));
   const selectedRecipe = recipes.find((recipe) => recipe.id === recipeID);
 
+  let activeType = "";
+  try {
+    activeType = mediaType(contentTypeHeader(normalizeHeaders(JSON.parse(headersText || "{}"))));
+  } catch {
+    // Editing invalid header JSON should not crash the body panel.
+  }
+  const multipartBytes = activeType === MULTIPART && Boolean(request.body_base64);
+
   const headerCount = (() => {
     try {
       return Object.keys(JSON.parse(headersText || "{}")).length;
@@ -192,7 +266,7 @@ export function RequestComposer({
           setMode("manual");
           setError("");
         }}>Manual request</button>
-        <button role="tab" aria-selected=${mode === "recipe"} class=${mode === "recipe" ? "active" : ""} onClick=${() => {
+        <button role="tab" aria-selected=${mode === "recipe"} class=${mode === "recipe" ? "active" : ""} disabled=${formBusy || Boolean(form)} onClick=${() => {
           setMode("recipe");
           setError("");
         }}>Source recipe</button>
@@ -250,8 +324,8 @@ export function RequestComposer({
         <span>Request draft</span>
         <div>
           <input ref=${fileRef} type="file" accept="application/json,.json" class="hidden" onChange=${importFile} />
-          <${Button} onClick=${() => fileRef.current?.click()}>Import request JSON</>
-          <${Button} onClick=${() => applyImported(JSON.stringify({ hello: "world" }))}>Body example</>
+          <${Button} disabled=${formBusy || Boolean(form)} onClick=${() => fileRef.current?.click()}>Import request JSON</>
+          <${Button} disabled=${formBusy || Boolean(form)} onClick=${() => applyImported(JSON.stringify({ hello: "world" }))}>Body example</>
         </div>
       </div>
       <section class="composer-grid ${response ? "has-response" : "no-response"}">
@@ -259,17 +333,34 @@ export function RequestComposer({
           <div class="composer-url-row">
             <${Select} value=${request.method} options=${METHODS} onChange=${(e) => setRequest({ ...request, method: e.target.value })} />
             <${Input} class="font-mono" placeholder="http://127.0.0.1:8080/webhook" value=${request.url} onInput=${(e) => setRequest({ ...request, url: e.target.value })} />
-            <${Button} variant="primary" disabled=${sending || !request.url.trim()} onClick=${send}>${sending ? "Sending..." : "Send"}</>
+            <${Button} variant="primary" disabled=${sending || formBusy || Boolean(form) || !request.url.trim()} onClick=${send}>${sending ? "Sending..." : "Send"}</>
           </div>
           <div class="composer-editor-tabs" role="tablist" aria-label="Request parts">
             <button role="tab" aria-selected=${requestTab === "body"} class=${requestTab === "body" ? "active" : ""} onClick=${() => setRequestTab("body")}>Body</button>
-            <button role="tab" aria-selected=${requestTab === "headers"} class=${requestTab === "headers" ? "active" : ""} onClick=${() => setRequestTab("headers")}>Headers <span>${headerCount}</span></button>
-            <span class="composer-tab-hint">${requestTab === "body" ? "text or JSON" : "JSON object; values may be strings or arrays"}</span>
+            <button role="tab" aria-selected=${requestTab === "headers"} class=${requestTab === "headers" ? "active" : ""} disabled=${formBusy || Boolean(form)} onClick=${() => setRequestTab("headers")}>Headers <span>${headerCount}</span></button>
+            <span class="composer-tab-hint">${requestTab !== "body" ? "JSON object; values may be strings or arrays" : form?.type === MULTIPART || multipartBytes ? "Multipart form" : form?.type === FORM_URLENCODED || activeType === FORM_URLENCODED ? "URL-encoded form" : "Text or JSON"}</span>
           </div>
           ${
             requestTab === "headers"
               ? html`<textarea aria-label="Request headers JSON" class="composer-editor composer-request-editor" spellcheck="false" value=${headersText} onInput=${(e) => setHeadersText(e.target.value)}></textarea>`
-              : html`<textarea aria-label="Request body" class="composer-editor composer-request-editor" spellcheck="false" value=${request.body} onInput=${(e) => setRequest({ ...request, body: e.target.value })}></textarea>`
+              : form
+                ? html`<${FormFields} fields=${form.fields} type=${form.type}
+                  applying=${formBusy} dirty=${form.dirty}
+                  onChange=${(fields) => setForm({ ...form, fields, dirty: true })}
+                  onApply=${applyForm} onClose=${() => setForm(null)} />`
+                : html`<div class="composer-form-actions">
+                    ${
+                      activeType === FORM_URLENCODED || activeType === MULTIPART
+                        ? html`<${Button} disabled=${sending || formBusy} onClick=${() => openForm(activeType)}>${formBusy ? "Loading fields…" : "Edit form fields"}</>`
+                        : html`<${Button} disabled=${sending || formBusy} onClick=${() => openForm(FORM_URLENCODED)}>New URL-encoded form</>
+                        <${Button} disabled=${sending || formBusy} onClick=${() => openForm(MULTIPART)}>New multipart form</>`
+                    }
+                  </div>
+                  ${
+                    multipartBytes
+                      ? html`<p class="composer-tab-hint" role="status">The multipart body is stored as bytes. Sending without body edits preserves attachments and the original boundary.</p>`
+                      : html`<textarea aria-label="Request body" class="composer-editor composer-request-editor" spellcheck="false" value=${request.body} onInput=${(e) => setRequest({ ...request, body: e.target.value, body_base64: "" })}></textarea>`
+                  }`
           }
           <label class="composer-transform-toggle">
             <input class="checkbox" type="checkbox" checked=${request.apply_transforms} onChange=${(e) => setRequest({ ...request, apply_transforms: e.target.checked })} />

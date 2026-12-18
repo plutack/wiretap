@@ -1,8 +1,14 @@
 package export
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sampleRequest() Request {
@@ -41,6 +47,70 @@ func TestSnippet_ShellCurl(t *testing.T) {
 		if strings.Contains(out, banned) {
 			t.Errorf("snippet should not contain %q:\n%s", banned, out)
 		}
+	}
+}
+
+func TestSnippet_FormKeepsEncodedBody(t *testing.T) {
+	t.Parallel()
+	const body = "tag=one+two&empty=&tag=%2b%26%3D&utf8=%E2%9C%93&space=%20"
+	targets, err := Targets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets {
+		for _, client := range target.Clients {
+			t.Run(target.Key+"/"+client.Key, func(t *testing.T) {
+				for _, contentType := range []string{"application/x-www-form-urlencoded", "Application/X-Www-Form-Urlencoded; charset=UTF-8"} {
+					req := sampleRequest()
+					req.Headers["Content-Type"] = []string{contentType}
+					req.Body = []byte(body)
+					out, err := Snippet(req, target.Key, client.Key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(out, body) {
+						t.Errorf("missing unchanged form body:\n%s", out)
+					}
+					if target.Key == "shell" && client.Key == "curl" &&
+						(!strings.Contains(out, "--data-binary") || !strings.Contains(out, "Content-Type: "+contentType)) {
+						t.Errorf("curl does not send raw form with original Content-Type:\n%s", out)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestSnippet_CurlSendsEncodedForm(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"sh", "curl"} {
+		if _, err := exec.LookPath(command); err != nil {
+			t.Skipf("%s is unavailable: %v", command, err)
+		}
+	}
+	const contentType = "application/x-www-form-urlencoded"
+	const body = "tag=one+two&empty=&tag=%2b%26%3D&space=%20"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != contentType {
+			t.Errorf("upstream method = %s, Content-Type = %q", r.Method, r.Header.Get("Content-Type"))
+		}
+		_, _ = io.Copy(w, r.Body)
+	}))
+	t.Cleanup(upstream.Close)
+	out, err := Snippet(Request{
+		Method: http.MethodPost, URL: upstream.URL,
+		Headers: http.Header{"Content-Type": {contentType}}, Body: []byte(body),
+	}, "shell", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Explicitly bypass environment proxies and the user's curl configuration.
+	cmd := exec.CommandContext(ctx, "sh", "-c", "curl() { command curl -q --noproxy '*' -fsS \"$@\"; }\n"+out)
+	got, err := cmd.Output()
+	if err != nil || string(got) != body {
+		t.Fatalf("curl echo = %q, want %q; err=%v", got, body, err)
 	}
 }
 

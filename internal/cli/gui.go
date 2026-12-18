@@ -28,7 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/plutack/wiretap/internal/logging"
+	"os"
 	"sync"
 
 	"github.com/spf13/cobra"
@@ -39,6 +39,7 @@ import (
 	"github.com/plutack/wiretap/internal/app"
 	"github.com/plutack/wiretap/internal/config"
 	"github.com/plutack/wiretap/internal/gui"
+	"github.com/plutack/wiretap/internal/logging"
 	"github.com/plutack/wiretap/internal/secretstore"
 )
 
@@ -99,6 +100,20 @@ func runGUI(parent context.Context, version string) (result error) {
 	bindings := gui.New(
 		a,
 		gui.WithVersion(version),
+		gui.WithBodyFileSaver(func(name string, body []byte) error {
+			dialog := application.Get().Dialog.SaveFile().SetFilename(name).SetMessage("Save original request body")
+			if window != nil {
+				dialog.AttachToWindow(window)
+			}
+			path, err := dialog.PromptForSingleSelection()
+			if err != nil || path == "" {
+				return err // An empty path means the user cancelled.
+			}
+			if err := os.WriteFile(path, body, 0o600); err != nil {
+				return fmt.Errorf("save original body: %w", err)
+			}
+			return nil
+		}),
 		gui.WithTitlebarModeChanged(func(mode string) {
 			if window != nil {
 				window.SetFrameless(titlebarModeFrameless(mode))

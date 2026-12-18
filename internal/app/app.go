@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/plutack/wiretap/internal/config"
 	"github.com/plutack/wiretap/internal/logging"
@@ -672,6 +673,9 @@ func (a *App) runReplayScripts(ctx context.Context, method, url string, h http.H
 	}
 	if len(rows) == 0 {
 		return method, url, h, body, nil
+	}
+	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+		return method, url, h, body, errors.New("app: replay transforms require a UTF-8 text body; turn them off to send these bytes unchanged")
 	}
 	scripts := make([]scripting.Script, len(rows))
 	for i, r := range rows {

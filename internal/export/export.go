@@ -13,16 +13,27 @@
 // httpsnippet's input format is a HAR request object
 // (http://www.softwareishard.com/blog/har-12-spec/#request); buildHAR maps
 // Request onto it.
+//
+// Bodies that cannot be embedded verbatim (multipart payloads, or bytes
+// containing NUL or invalid UTF-8) are only supported for shell/curl: Snippet
+// then returns a cURL command that reads the exact bytes from BodyFileName, and
+// returns an explicit error for every other target/client. Callers write
+// Request.Body to BodyFileName in the snippet's working directory;
+// BodyFileRequired reports when this applies.
 package export
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/require"
@@ -36,6 +47,16 @@ var bundleSrc string
 // pure string manipulation and finish in microseconds; the interrupt is a
 // safety net, mirroring internal/scripting's per-run timeout.
 const runTimeout = 5 * time.Second
+
+// BodyFileName is the relative path a file-backed snippet references for the
+// request body. Multipart payloads and bodies containing NUL or invalid UTF-8
+// cannot be embedded in a snippet without changing their bytes, so their
+// snippets reference this file instead; the caller writes Request.Body to it
+// in the snippet's working directory.
+const BodyFileName = "wiretap-body.bin"
+
+// BodyFileReference is the cURL file syntax for BodyFileName.
+const BodyFileReference = "@" + BodyFileName
 
 // Request is the exportable projection of a captured exchange: just the
 // request half, since a snippet reproduces what was *sent*. Headers use the
@@ -109,6 +130,21 @@ func newRuntime() (*goja.Runtime, error) {
 func Snippet(req Request, target, client string) (string, error) {
 	if target == "" {
 		return "", fmt.Errorf("export: target is required")
+	}
+	if BodyFileRequired(req) {
+		if target == "shell" && (client == "" || client == "curl") {
+			headers, _ := collectHeaders(req)
+			return curlFileSnippet(req, headers), nil
+		}
+		label := target
+		if client != "" {
+			label += "/" + client
+		}
+		kind := "binary"
+		if isMultipartRequest(req) {
+			kind = "multipart"
+		}
+		return "", fmt.Errorf("export: %s body is unsupported for %s: only shell/curl exports it safely using %s", kind, label, BodyFileReference)
 	}
 	har, err := json.Marshal(buildHAR(req))
 	if err != nil {
@@ -206,20 +242,8 @@ func buildHAR(req Request) harRequest {
 		HeadersSize: -1,
 		BodySize:    -1,
 	}
-	mime := ""
-	for name, values := range req.Headers {
-		if skipHeader(name) {
-			continue
-		}
-		for _, v := range values {
-			h.Headers = append(h.Headers, harNV{Name: name, Value: v})
-		}
-		if http.CanonicalHeaderKey(name) == "Content-Type" && len(values) > 0 {
-			mime = values[0]
-		}
-	}
-	// Map iteration order is random; keep snippets deterministic.
-	sortHeaders(h.Headers)
+	var mime string
+	h.Headers, mime = collectHeaders(req)
 	if len(req.Body) > 0 {
 		if mime == "" {
 			mime = "application/octet-stream"
@@ -227,6 +251,91 @@ func buildHAR(req Request) harRequest {
 		h.PostData = &harPost{MimeType: mime, Text: string(req.Body)}
 	}
 	return h
+}
+
+// collectHeaders returns the headers a snippet should reproduce (sorted for
+// deterministic output) and the first Content-Type value, if any. Map
+// iteration order is random, so sorting here matters.
+func collectHeaders(req Request) ([]harNV, string) {
+	headers := []harNV{}
+	mime := ""
+	for name, values := range req.Headers {
+		if skipHeader(name) {
+			continue
+		}
+		for _, v := range values {
+			headers = append(headers, harNV{Name: name, Value: v})
+		}
+		if http.CanonicalHeaderKey(name) == "Content-Type" && len(values) > 0 {
+			mime = values[0]
+		}
+	}
+	sortHeaders(headers)
+	return headers, mime
+}
+
+// BodyFileRequired reports whether req must use file-backed snippet output
+// because its bytes cannot be embedded safely: multipart payloads (httpsnippet
+// would otherwise parse or drop them) and bodies with NUL bytes or invalid
+// UTF-8. Callers can use this to decide whether to write BodyFileName next to
+// the returned snippet.
+func BodyFileRequired(req Request) bool {
+	return isMultipartRequest(req) || hasBinaryBody(req.Body)
+}
+
+func isMultipartRequest(req Request) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(mediaTypeOnly(req))), "multipart/")
+}
+
+func mediaTypeOnly(req Request) string {
+	for name, values := range req.Headers {
+		if http.CanonicalHeaderKey(name) != "Content-Type" || len(values) == 0 {
+			continue
+		}
+		mediaType := values[0]
+		if i := strings.IndexByte(mediaType, ';'); i >= 0 {
+			mediaType = mediaType[:i]
+		}
+		return mediaType
+	}
+	return ""
+}
+
+// hasBinaryBody reports whether body contains bytes a code snippet cannot
+// carry verbatim: embedded NUL (not representable in a shell argument) or
+// invalid UTF-8 (JSON/JS would replace it with U+FFFD).
+func hasBinaryBody(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	return bytes.IndexByte(body, 0) >= 0 || !utf8.Valid(body)
+}
+
+// curlFileSnippet renders a cURL command that sends Request.Body from
+// BodyFileName instead of embedding it. Headers (including Content-Type and
+// its boundary) are preserved so the receiver sees the original request.
+func curlFileSnippet(req Request, headers []harNV) string {
+	lines := []string{
+		"curl --request " + shellQuote(req.Method),
+		"--url " + shellQuote(req.URL),
+	}
+	for _, h := range headers {
+		lines = append(lines, "--header "+shellQuote(h.Name+": "+h.Value))
+	}
+	lines = append(lines, "--data-binary "+shellQuote(BodyFileReference))
+	return strings.Join(lines, " \\\n  ")
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9\-_/.@%^=:]+$`)
+
+// shellQuote applies the same single-quote strategy as httpsnippet's helper:
+// leave safe tokens bare and single-quote anything else, escaping embedded
+// single quotes as '\”.
+func shellQuote(value string) string {
+	if shellSafe.MatchString(value) {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 // skipHeader reports whether a header should be omitted from snippets:

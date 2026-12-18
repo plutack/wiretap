@@ -640,6 +640,43 @@ textarea:focus-visible {
   margin-top: 10px;
   resize: vertical;
 }
+.composer-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.composer-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: start;
+  gap: 8px;
+  margin-top: 8px;
+}
+.composer-form-value {
+  min-height: 2.5rem;
+  resize: vertical;
+}
+.composer-form-file {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--wt-text);
+  font-size: 0.76rem;
+}
+.composer-form-file input {
+  max-width: 100%;
+}
+@media (max-width: 680px) {
+  .composer-form-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .composer-form-row > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
 .composer-transform-toggle {
   gap: 8px;
   margin-top: 12px;

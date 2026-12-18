@@ -43,6 +43,7 @@ type Bindings struct {
 	app                  *app.App
 	version              string
 	onTitlebarModeChange func(string)
+	saveBodyFile         func(string, []byte) error
 	secrets              secretstore.Store
 }
 
@@ -57,6 +58,11 @@ func WithVersion(v string) Option { return func(b *Bindings) { b.version = v } }
 // test surface.
 func WithTitlebarModeChanged(fn func(string)) Option {
 	return func(b *Bindings) { b.onTitlebarModeChange = fn }
+}
+
+// WithBodyFileSaver installs the native save-dialog handler.
+func WithBodyFileSaver(fn func(string, []byte) error) Option {
+	return func(b *Bindings) { b.saveBodyFile = fn }
 }
 
 // WithSecretStore replaces the OS keyring for tests.
@@ -213,6 +219,7 @@ type ComposeRequestInput struct {
 	URL             string              `json:"url"`
 	Headers         map[string][]string `json:"headers"`
 	Body            string              `json:"body"`
+	BodyBase64      string              `json:"body_base64,omitempty"` // original or file-backed bytes
 	ApplyTransforms bool                `json:"apply_transforms"`
 }
 
@@ -362,7 +369,15 @@ func (b *Bindings) SendComposedRequest(in ComposeRequestInput) (ComposeResponseV
 			headers.Add(key, value)
 		}
 	}
-	result, err := b.app.SendRequest(context.Background(), in.Method, strings.TrimSpace(in.URL), headers, []byte(in.Body), in.ApplyTransforms)
+	body := []byte(in.Body)
+	if in.BodyBase64 != "" {
+		var err error
+		body, err = base64.StdEncoding.DecodeString(in.BodyBase64)
+		if err != nil {
+			return ComposeResponseView{}, fmt.Errorf("send request: invalid body encoding: %w", err)
+		}
+	}
+	result, err := b.app.SendRequest(context.Background(), in.Method, strings.TrimSpace(in.URL), headers, body, in.ApplyTransforms)
 	if err != nil {
 		return ComposeResponseView{}, err
 	}
@@ -429,6 +444,19 @@ func (b *Bindings) GetCaptureBody(id int64, part string, limit int) (CaptureBody
 		BodyLen:    bodyLen,
 		Truncated:  len(body) < bodyLen,
 	}, nil
+}
+
+// SaveBodyFile decodes exact bytes and hands them to the desktop save dialog.
+// The caller cannot supply a filesystem path; the dialog owns that choice.
+func (b *Bindings) SaveBodyFile(bodyBase64 string) error {
+	if b.saveBodyFile == nil {
+		return errors.New("save body: native save dialog unavailable")
+	}
+	body, err := base64.StdEncoding.DecodeString(bodyBase64)
+	if err != nil {
+		return fmt.Errorf("save body: invalid body encoding: %w", err)
+	}
+	return b.saveBodyFile("wiretap-body.bin", body)
 }
 
 // ListCaptures returns one page of traffic captures matching in, newest-first.

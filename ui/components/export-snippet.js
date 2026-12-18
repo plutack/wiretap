@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from "../vendor/preact/index.js";
 import { api } from "../lib/api.js";
 import { copyText } from "../lib/clipboard.js";
 import { Select } from "./ui.js";
+import { decodeBodyBase64 } from "../lib/forms.js";
 import { escapeHTML } from "../lib/format.js";
 
 // Module-level cache: the catalog is static for the process lifetime.
@@ -26,13 +27,17 @@ function loadTargets() {
 // survive opening the next capture.
 const sticky = { target: "shell", client: "" };
 
-export function ExportSnippet({ exportKey, convert, large = false }) {
+export function ExportSnippet({ exportKey, convert, loadBody, large = false }) {
   const [targets, setTargets] = useState([]);
   const [target, setTarget] = useState(sticky.target);
   const [client, setClient] = useState(sticky.client);
   const [snippet, setSnippet] = useState("");
   const [error, setError] = useState("");
   const [copyState, setCopyState] = useState("idle");
+  const [saveState, setSaveState] = useState("idle");
+  const needsBodyFile =
+    snippet.includes("--data-binary '@wiretap-body.bin'") ||
+    snippet.includes("--data-binary @wiretap-body.bin");
   // A large body is converted only when asked: the snippet embeds the whole
   // payload, so generating it on selection burns CPU and builds a
   // multi-hundred-KB string nobody requested.
@@ -55,6 +60,7 @@ export function ExportSnippet({ exportKey, convert, large = false }) {
   useEffect(() => {
     setRequested(false);
     setSnippet("");
+    setSaveState("idle");
   }, [exportKey]);
 
   // Re-convert whenever the row or the language/client selection changes — but
@@ -64,6 +70,7 @@ export function ExportSnippet({ exportKey, convert, large = false }) {
     if (large && !requested) return undefined;
     let alive = true;
     setError("");
+    setSnippet("");
     convert(target, client).then(
       (out) => alive && setSnippet(out),
       (e) => {
@@ -97,6 +104,20 @@ export function ExportSnippet({ exportKey, convert, large = false }) {
       setCopyState("failed");
     }
     setTimeout(() => setCopyState("idle"), 1600);
+  };
+
+  const saveBody = async () => {
+    setSaveState("saving");
+    try {
+      const result = await loadBody(0);
+      if (!result || result.truncated) throw new Error("Incomplete body");
+      const encoded = result.body_base64 || "";
+      if (decodeBodyBase64(encoded).length !== result.body_len) throw new Error("Incomplete body");
+      await api.saveBodyFile(encoded);
+      setSaveState("idle");
+    } catch {
+      setSaveState("failed");
+    }
   };
 
   const clientOptions = active
@@ -135,13 +156,23 @@ export function ExportSnippet({ exportKey, convert, large = false }) {
             <span class="chip bg-brand-500/15 text-brand-300">${target}${client ? "/" + client : ""}</span>
             <div class="ml-auto">
               <button
+                disabled=${!snippet}
                 onClick=${copy}
                 class="rounded px-1.5 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               >
-                ${copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : "Copy"}
+                ${copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy failed" : needsBodyFile && target === "shell" ? "Copy as cURL" : "Copy"}
               </button>
             </div>
           </div>
+          ${
+            needsBodyFile
+              ? html`<div class="body-large-warning">
+            Save the original body as <code>wiretap-body.bin</code> in the directory where you run the snippet.
+            ${loadBody ? html`<button class="body-action" disabled=${saveState === "saving"} onClick=${saveBody}>${saveState === "saving" ? "Loading…" : "Save original body"}</button>` : null}
+            ${saveState === "failed" ? html`<span role="alert">Could not save the complete body. Try again.</span>` : null}
+          </div>`
+              : null
+          }
           <pre
             class="max-h-72 overflow-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words"
             dangerouslySetInnerHTML=${{ __html: escapeHTML(snippet) }}
