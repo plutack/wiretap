@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.4 — Unreleased
+## v0.5.4 — 2026-12-20
 
 - Added an opt-in **Minimize to tray** setting for Linux and Windows. Save it in
   **Settings → Interface** and restart Wiretap. Use **Show Wiretap** or **Quit
