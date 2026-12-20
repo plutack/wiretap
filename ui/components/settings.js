@@ -148,6 +148,7 @@ export function Settings({ onToast, onSaved }) {
         store_path: s.store_path || "",
         tui_theme: s.tui_theme || "dark",
         native_titlebar: s.native_titlebar || "auto",
+        minimize_to_tray: Boolean(s.minimize_to_tray),
         proxy_addr: s.proxy_addr || "",
         local_api_addr: s.local_api_addr || "",
         shell: s.shell || "",
@@ -384,6 +385,16 @@ export function Settings({ onToast, onSaved }) {
         </>
         <${SettingsCard} title="Desktop window" hint="Controls the platform title bar and window buttons.">
           <${Field} label="Native title bar"><${Select} value=${form.native_titlebar} onChange=${set("native_titlebar")} options=${TITLEBAR_OPTIONS} /></>
+          <label class="flex items-center gap-2 text-sm">
+            <input class="checkbox" type="checkbox" checked=${form.minimize_to_tray} onChange=${(
+              event,
+            ) => {
+              const minimize_to_tray = event.currentTarget.checked;
+              setForm((current) => ({ ...current, minimize_to_tray }));
+            }} />
+            Minimize to tray
+          </label>
+          <p class="settings-path-note">Applies after restarting Wiretap. Requires a system tray on Linux or Windows.</p>
         </>
         <${SettingsCard} title="Terminal UI"><${Field} label="Theme"><${Select} value=${form.tui_theme} onChange=${set("tui_theme")} options=${THEME_OPTIONS} /></></>
       `

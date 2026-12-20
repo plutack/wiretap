@@ -28,6 +28,7 @@ type SettingsView struct {
 	StoreDefault   string   `json:"store_default"`
 	TUITheme       string   `json:"tui_theme"`
 	NativeTitlebar string   `json:"native_titlebar"`
+	MinimizeToTray bool     `json:"minimize_to_tray"`
 	ProxyAddr      string   `json:"proxy_addr"`
 	LocalAPIAddr   string   `json:"local_api_addr"`
 	Shell          string   `json:"shell"`
@@ -49,6 +50,7 @@ type SettingsInput struct {
 	StorePath      string `json:"store_path"`
 	TUITheme       string `json:"tui_theme"`
 	NativeTitlebar string `json:"native_titlebar"`
+	MinimizeToTray *bool  `json:"minimize_to_tray"`
 	ProxyAddr      string `json:"proxy_addr"`
 	LocalAPIAddr   string `json:"local_api_addr"`
 	Shell          string `json:"shell"`
@@ -171,6 +173,7 @@ func (b *Bindings) GetSettings() (SettingsView, error) {
 		StorePath:      cfg.Store.Path,
 		TUITheme:       cfg.TUI.Theme,
 		NativeTitlebar: cfg.GUI.NativeTitlebar,
+		MinimizeToTray: cfg.GUI.MinimizeToTray,
 		ProxyAddr:      cfg.Intercept.ProxyAddr,
 		LocalAPIAddr:   cfg.Intercept.LocalAPIAddr,
 		Shell:          cfg.Intercept.Shell,
@@ -231,6 +234,9 @@ func (b *Bindings) SaveSettings(in SettingsInput) (SettingsView, error) {
 	cfg.Store.Path = strings.TrimSpace(in.StorePath)
 	cfg.TUI.Theme = strings.TrimSpace(in.TUITheme)
 	cfg.GUI.NativeTitlebar = strings.TrimSpace(in.NativeTitlebar)
+	if in.MinimizeToTray != nil {
+		cfg.GUI.MinimizeToTray = *in.MinimizeToTray
+	}
 	cfg.Intercept.ProxyAddr = strings.TrimSpace(in.ProxyAddr)
 	cfg.Intercept.LocalAPIAddr = strings.TrimSpace(in.LocalAPIAddr)
 	cfg.Intercept.Shell = strings.TrimSpace(in.Shell)

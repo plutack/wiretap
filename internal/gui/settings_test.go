@@ -67,6 +67,25 @@ func TestBindings_GetSettings_Defaults(t *testing.T) {
 	}
 }
 
+func TestBindings_SaveSettings_MinimizeToTray(t *testing.T) {
+	t.Parallel()
+	b, _, _ := newSettingsBindings(t)
+
+	enabled := true
+	for _, input := range []SettingsInput{{MinimizeToTray: &enabled}, {}} {
+		view, err := b.SaveSettings(input)
+		if err != nil || !view.MinimizeToTray {
+			t.Fatalf("save and reload minimize preference: got %t, error %v", view.MinimizeToTray, err)
+		}
+	}
+
+	disabled := false
+	view, err := b.SaveSettings(SettingsInput{MinimizeToTray: &disabled})
+	if err != nil || view.MinimizeToTray {
+		t.Fatalf("disable minimize preference: got %t, error %v", view.MinimizeToTray, err)
+	}
+}
+
 func TestBindings_GetSettings_ReadsExistingConfigAndCreds(t *testing.T) {
 	t.Parallel()
 	b, a, _ := newSettingsBindings(t)

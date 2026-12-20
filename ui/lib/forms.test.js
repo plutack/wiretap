@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { FORM_URLENCODED } from "./format.js";
 import {
   MULTIPART,
+  FORM_LIMIT,
+  multipartAttachmentError,
   readFormFields,
   encodeFormFields,
   withContentType,
@@ -10,6 +12,19 @@ import {
 } from "./forms.js";
 
 const bytes = (text) => new TextEncoder().encode(text);
+
+test("incomplete and oversized attachments block both applying and encoding", async () => {
+  const fields = [{ name: "upload", value: null }];
+  assert.equal(multipartAttachmentError(fields), "Choose a file for each attachment.");
+  await assert.rejects(encodeFormFields(fields, MULTIPART), /Choose a file/);
+
+  const file = new File([new Uint8Array(FORM_LIMIT / 2 + 1)], "sample.bin");
+  fields[0].value = file;
+  assert.equal(multipartAttachmentError(fields), "");
+  fields.push({ name: "upload", value: file });
+  assert.equal(multipartAttachmentError(fields), "The attachments exceed 8 MiB.");
+  await assert.rejects(encodeFormFields(fields, MULTIPART), /attachments exceed/);
+});
 
 test("URL-encoded editing preserves field order, repeats, and empty values", async () => {
   const fields = await readFormFields(bytes("?name=one+two&x=&%3Fname=%2b"), FORM_URLENCODED);

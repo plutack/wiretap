@@ -640,6 +640,9 @@ textarea:focus-visible {
   margin-top: 10px;
   resize: vertical;
 }
+.composer-form {
+  container-type: inline-size;
+}
 .composer-form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -648,33 +651,56 @@ textarea:focus-visible {
 }
 .composer-form-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) auto;
   align-items: start;
   gap: 8px;
-  margin-top: 8px;
+  padding-block: 9px;
+  border-top: 1px solid var(--wt-line);
 }
 .composer-form-value {
   min-height: 2.5rem;
   resize: vertical;
 }
+.composer-form-control,
 .composer-form-file {
   display: grid;
   gap: 4px;
   min-width: 0;
+}
+.composer-form-control .input {
+  width: 100%;
+  min-width: 0;
+}
+.composer-form-label {
+  color: var(--wt-muted);
+  font-size: 0.72rem;
+}
+.composer-file-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   overflow-wrap: anywhere;
-  color: var(--wt-text);
+  color: var(--wt-muted);
   font-size: 0.76rem;
 }
-.composer-form-file input {
-  max-width: 100%;
+.composer-file-selection strong {
+  color: var(--wt-text);
 }
-@media (max-width: 680px) {
+.composer-file-error {
+  color: var(--wt-danger);
+  font-size: 0.76rem;
+}
+.composer-form-remove {
+  align-self: start;
+  margin-top: 1.1rem;
+}
+@container (max-width: 390px) {
   .composer-form-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .composer-form-row > :nth-child(2) {
+  .composer-form-row > :first-child {
     grid-column: 1 / -1;
-    grid-row: 2;
   }
 }
 .composer-transform-toggle {

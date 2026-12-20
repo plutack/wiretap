@@ -64,6 +64,18 @@ export async function readFormFields(bytes, contentType) {
   return Array.from(form, ([name, value]) => ({ name, value }));
 }
 
+export function multipartAttachmentError(fields) {
+  let fileBytes = 0;
+  let missing = false;
+  for (const { value } of fields) {
+    if (value === null) missing = true;
+    else if (typeof value !== "string") fileBytes += value.size;
+  }
+  if (fileBytes > FORM_LIMIT) return "The attachments exceed 8 MiB.";
+  if (missing) return "Choose a file for each attachment.";
+  return "";
+}
+
 export async function encodeFormFields(fields, type) {
   if (type === FORM_URLENCODED) {
     const params = new URLSearchParams();
@@ -76,13 +88,10 @@ export async function encodeFormFields(fields, type) {
     return { body, body_base64: "", contentType: type };
   }
   if (type !== MULTIPART) throw new Error("This body is not a supported form.");
+  const attachmentError = multipartAttachmentError(fields);
+  if (attachmentError) throw new Error(attachmentError);
   const form = new FormData();
-  let fileBytes = 0;
-  for (const { name, value } of fields) {
-    if (typeof value !== "string") fileBytes += value.size;
-    if (fileBytes > FORM_LIMIT) throw new Error("The attachments exceed 8 MiB.");
-    form.append(name, value);
-  }
+  for (const { name, value } of fields) form.append(name, value);
   const response = new Response(form);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length > FORM_LIMIT) throw new Error("The encoded form exceeds 8 MiB.");

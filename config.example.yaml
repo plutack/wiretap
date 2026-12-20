@@ -43,6 +43,7 @@ gui:
   #
   # Changes made in the GUI Settings screen apply immediately.
   native_titlebar: auto
+  minimize_to_tray: false
 
 intercept:
   # Local HTTP/HTTPS interception proxy. Keep this on a loopback address unless
