@@ -2320,6 +2320,13 @@ export class SettingsInput {
              */
             this["native_titlebar"] = "";
         }
+        if (!("minimize_to_tray" in $$source)) {
+            /**
+             * @member
+             * @type {boolean | null}
+             */
+            this["minimize_to_tray"] = null;
+        }
         if (!("proxy_addr" in $$source)) {
             /**
              * @member
@@ -2416,6 +2423,13 @@ export class SettingsView {
              */
             this["native_titlebar"] = "";
         }
+        if (!("minimize_to_tray" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["minimize_to_tray"] = false;
+        }
         if (!("proxy_addr" in $$source)) {
             /**
              * @member
@@ -2496,10 +2510,10 @@ export class SettingsView {
      * @returns {SettingsView}
      */
     static createFrom($$source = {}) {
-        const $$createField12_0 = $$createType2;
+        const $$createField13_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("projects" in $$parsedSource) {
-            $$parsedSource["projects"] = $$createField12_0($$parsedSource["projects"]);
+            $$parsedSource["projects"] = $$createField13_0($$parsedSource["projects"]);
         }
         return new SettingsView(/** @type {Partial<SettingsView>} */($$parsedSource));
     }

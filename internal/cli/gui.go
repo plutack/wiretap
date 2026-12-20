@@ -97,6 +97,8 @@ func runGUI(parent context.Context, version string) (result error) {
 	}
 
 	var window *application.WebviewWindow
+	trayCtx, stopTray := context.WithCancel(parent)
+	defer stopTray()
 	bindings := gui.New(
 		a,
 		gui.WithVersion(version),
@@ -133,14 +135,17 @@ func runGUI(parent context.Context, version string) (result error) {
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(guiassets.Assets),
 		},
-		OnShutdown: shutdown,
+		OnShutdown: func() {
+			stopTray()
+			shutdown()
+		},
 	})
 
 	// Wails' Linux frame is a GTK decoration, separate from the webview and
 	// therefore unaffected by the UI's CSS theme. Apply the standard desktop
 	// portal preference once the display is available and track later changes.
 	wailsApp.Event.OnApplicationEvent(events.Linux.ApplicationStartup, func(*application.ApplicationEvent) {
-		applyGTKSystemTheme()
+		application.InvokeAsync(applyGTKSystemTheme)
 		go watchGTKSystemTheme(themeCtx, func() {
 			application.InvokeAsync(applyGTKSystemTheme)
 		})
@@ -163,6 +168,10 @@ func runGUI(parent context.Context, version string) (result error) {
 			WebviewGpuPolicy: application.WebviewGpuPolicyOnDemand,
 		},
 	})
+
+	if cfg, err := a.Config(); err == nil && cfg.GUI.MinimizeToTray {
+		enableMinimizeToTray(trayCtx, wailsApp, window)
+	}
 
 	if err := wailsApp.Run(); err != nil {
 		return fmt.Errorf("gui: %w", err)

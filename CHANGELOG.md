@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.5.4 — Unreleased
+
+- Added an opt-in **Minimize to tray** setting for Linux and Windows. Save it in
+  **Settings → Interface** and restart Wiretap. Use **Show Wiretap** or **Quit
+  Wiretap** from the tray menu. If the tray is unavailable, the window minimizes
+  normally.
+- Made multipart attachments easier to choose and replace in the request
+  composer. Each attachment shows the filename and size, and the editor
+  explains when a missing or oversized attachment blocks **Apply to body**.
+
+## v0.5.3 — 2026-12-18
+
+### Form capture, replay, and export
+
+- Captured requests replay with their original body bytes unless you edit the
+  body. Replay transforms are off by default in drafts opened from captures.
+- The inspector shows decoded URL-encoded fields and multipart attachment
+  metadata. **Copy encoded** copies the original URL-encoded text; **Save
+  original body** preserves multipart bytes.
+- The composer can create and edit both form types, including repeated fields
+  and multipart attachments. Applying multipart edits regenerates the boundary
+  and updates `Content-Type` together with the body.
+- Multipart and binary exports use file-backed cURL with `wiretap-body.bin`;
+  unsupported exporters return an error instead of omitting the body.
+- URL-encoded snippets preserve `Content-Type` in Clojure and media-type
+  parameters in C# HttpClient.
+
 ## v0.5.2 — 2026-10-10
 
 ### Graceful shutdown

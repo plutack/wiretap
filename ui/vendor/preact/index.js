@@ -9,6 +9,8 @@ import { h, render, Component, Fragment, createRef } from "preact";
 import {
   useState,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useCallback,
   useMemo,
@@ -27,6 +29,8 @@ export {
   h,
   useState,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useCallback,
   useMemo,

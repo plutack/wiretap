@@ -60,6 +60,7 @@ type GUIConfig struct {
 	// "auto" and "always" keep it; "never" requests a frameless Linux
 	// window. Other platforms always keep their native controls.
 	NativeTitlebar string `yaml:"native_titlebar"`
+	MinimizeToTray bool   `yaml:"minimize_to_tray,omitempty"`
 }
 
 // InterceptConfig holds the traffic-interception settings consumed by the

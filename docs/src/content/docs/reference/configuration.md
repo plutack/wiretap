@@ -64,6 +64,7 @@ tui:
 gui:
   # auto | always | never
   native_titlebar: auto
+  minimize_to_tray: false
 
 intercept:
   proxy_addr: 127.0.0.1:8888
@@ -107,6 +108,10 @@ The terminal UI's palette: `dark` or `light`. This defaults to `dark`, and unkno
 `auto` and `always` keep the native title bar. `never` requests a frameless window on Linux; Windows and macOS retain native controls.
 
 Application theme, text size, and row density are desktop-local preferences managed in the GUI and are not written to this YAML file.
+
+### `gui.minimize_to_tray`
+
+Defaults to `false`. Set it to `true` and restart Wiretap to enable [minimizing to the system tray](/guides/desktop-themes/#minimize-to-the-system-tray) on supported Linux and Windows desktops.
 
 ## Interception settings
 

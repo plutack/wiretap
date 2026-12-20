@@ -1,9 +1,9 @@
 ---
 title: Customize the desktop
-description: Choose a Wiretap application theme, text size, row density, and title-bar behavior.
+description: Choose a Wiretap application theme, text size, row density, and window behavior.
 ---
 
-Open **Settings → Interface** to change the desktop without restarting it.
+Open **Settings → Interface** to customize the desktop.
 
 ## Application themes
 
@@ -29,6 +29,12 @@ The `gui.native_titlebar` configuration accepts:
 - `never` — request a frameless Linux window.
 
 Windows and macOS retain native window controls even when `never` is selected.
+
+## Minimize to the system tray
+
+Starting with v0.5.4, enable **Minimize to tray** under **Desktop window**, save your changes, and restart Wiretap. You can also set `gui.minimize_to_tray: true` in `config.yaml`.
+
+On Linux and Windows, the Minimize button hides the window and keeps Wiretap and its relay connection running. Open the tray menu and select **Show Wiretap** to return to your work, or **Quit Wiretap** to shut down. The Close button still exits Wiretap. If your desktop has no available system tray, Minimize works normally.
 
 ## Payload highlighting
 

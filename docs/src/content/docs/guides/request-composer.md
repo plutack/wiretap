@@ -42,7 +42,17 @@ Defaults are `POST`, JSON content type, and `apply_transforms: true`. Non-string
 
 Select **Open in composer** from a webhook or traffic detail pane. For an intercepted request, Wiretap loads the complete request body on demand instead of copying only the bounded preview.
 
-The resulting draft is editable and is not sent until you choose **Send**.
+The resulting draft is editable and is not sent until you choose **Send**. Traffic captures open with replay transforms off so the draft is sent as captured unless you edit it or enable transforms.
+
+For `application/x-www-form-urlencoded` bodies, the inspector shows decoded fields. Use **Copy encoded** to copy the original form text, including repeated fields and percent escapes. For multipart bodies, the inspector shows text fields and file names, types, and sizes. Use **Save original body** to download the exact bytes.
+
+### Edit or export a form
+
+In Compose, choose **New URL-encoded form**, **New multipart form**, or **Edit form fields**. Fields keep their order and may repeat. Multipart forms also support file attachments. **Apply to body** re-encodes the form and updates `Content-Type` with the new boundary when needed. Opening the editor or discarding its changes does not re-encode the recorded body. Form inspection and editing are limited to 8 MiB; you can still replay or save larger original bodies.
+
+Starting with v0.5.4, select **Add attachment**, then **Choose file…**. **Field name** is the name the receiving server sees for the form part. **Local file** shows the filename and size. Use **Replace** to pick a different file, or **Remove** to delete the part. Canceling the picker keeps the current selection. The form explains when a missing file or the attachment size limit blocks **Apply to body**.
+
+Multipart cURL export reads `wiretap-body.bin` as a separate file. Use **Save original body** in the export panel, then run the snippet from the directory containing that file. Clients without a supported binary export report an error rather than omitting the body.
 
 ## Prepare a request with a source recipe
 
