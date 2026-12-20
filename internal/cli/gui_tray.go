@@ -21,9 +21,7 @@ func enableMinimizeToTray(ctx context.Context, app *application.App, window *app
 			stopWatching()
 			stopWatching = nil
 		}
-		window.Show()
-		window.UnMinimise()
-		window.Focus()
+		restoreTrayWindow(window)
 	}
 	showWindow := func() { application.InvokeAsync(restore) }
 

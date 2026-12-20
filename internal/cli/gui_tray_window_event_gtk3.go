@@ -36,6 +36,16 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+func restoreTrayWindow(window *application.WebviewWindow) {
+	if native := window.NativeWindow(); native != nil {
+		// Clear GTK's iconified state before mapping the withdrawn window.
+		// Otherwise the window manager can iconify it again as it reappears.
+		C.gtk_window_deiconify((*C.GtkWindow)(native))
+	}
+	window.Show()
+	window.Focus()
+}
+
 func onTrayWindowMinimise(window *application.WebviewWindow, callback func()) {
 	// Wails beta.8 emits WindowMinimise on GTK4 and Windows. Its GTK3
 	// backend does not forward GDK window-state events.

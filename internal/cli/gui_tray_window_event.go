@@ -10,3 +10,9 @@ import (
 func onTrayWindowMinimise(window *application.WebviewWindow, callback func()) {
 	window.OnWindowEvent(events.Common.WindowMinimise, func(*application.WindowEvent) { callback() })
 }
+
+func restoreTrayWindow(window *application.WebviewWindow) {
+	window.Show()
+	window.UnMinimise()
+	window.Focus()
+}
